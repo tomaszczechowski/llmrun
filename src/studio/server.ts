@@ -7,10 +7,10 @@ import { listDeployments, loadDeployment, updateDeployment, type DeploymentState
 import { selectionForDeployment, type GlobalFlags } from "../lib/context.js";
 import {
     describeInstance,
+    isInsufficientCapacity,
     runSsmCommand,
-    startInstance,
+    startInstanceAndWait,
     stopInstance,
-    waitForInstanceState,
     waitForSsmOnline,
     type InstanceInfo,
 } from "../lib/aws.js";
@@ -656,8 +656,16 @@ async function handleAction(name: string, body: string, flags: GlobalFlags, res:
             }
             case "start": {
                 if (!d.instanceId) throw new LlmrunError("Deployment has no instance.");
-                await startInstance(sel, d.instanceId);
-                await waitForInstanceState(sel, d.instanceId, ["running"]);
+                try {
+                    await startInstanceAndWait(sel, d.instanceId);
+                } catch (err) {
+                    // No retry here: a request must not block for the CLI's 30-min budget.
+                    if (!isInsufficientCapacity(err)) throw err;
+                    throw new LlmrunError(
+                        `No ${d.instanceType} capacity in ${sel.region} right now. ` +
+                            `To keep retrying until it frees up, run: llmrun start ${d.name} --wait 1h`
+                    );
+                }
                 await reconcileAfterStart(sel, d.name);
                 sendJson(res, 200, { ok: true, note: "Instance running; the model may still be loading." });
                 return;

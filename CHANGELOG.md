@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Added
+
+- `llmrun start --wait <duration>` / `--no-wait` to control how long a restart waits for EC2 capacity.
+
+### Changed
+
+- `llmrun start` now waits out an EC2 capacity shortage instead of failing at once: it retries every 30 s for up to 30 minutes by default. Set the budget with `--wait <duration>` (e.g. `--wait 2h`) or restore the old fail-fast behavior with `--no-wait`. Scripts that relied on an immediate non-zero exit should pass `--no-wait`.
+
+### Fixed
+
+- `llmrun start` and the studio Start action now also detect a capacity shortage that EC2 reports after accepting the start (the instance goes `pending` → `stopped` with `Server.InsufficientInstanceCapacity`); previously this hung for 5 minutes and ended in a generic timeout.
+- The studio Start action reports a capacity shortage as a readable error pointing to `llmrun start <name> --wait`.
+
 ## [1.1.0] - 2026-10-15
 
 ### Added

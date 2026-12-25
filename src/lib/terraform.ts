@@ -3,6 +3,7 @@ import path from "node:path";
 import { execa } from "execa";
 import { bundledTerraformDir, deploymentDir } from "./paths.js";
 import type { AwsSelection } from "./config.js";
+import { isInsufficientCapacity } from "./aws.js";
 import { LlmrunError } from "./errors.js";
 
 /**
@@ -134,12 +135,9 @@ export async function destroy(name: string, sel: AwsSelection): Promise<void> {
 
 /** Returns true when a terraform error is due to EC2 capacity being unavailable in the target AZ. */
 export function isCapacityError(err: unknown): boolean {
-    const captured = (err as any)?.captured ?? "";
-    const message = (err as any)?.message ?? "";
+    const captured = (err as { captured?: string })?.captured ?? "";
 
-    return (
-        captured.includes("InsufficientInstanceCapacity") || message.includes("InsufficientInstanceCapacity")
-    );
+    return captured.includes("InsufficientInstanceCapacity") || isInsufficientCapacity(err);
 }
 
 export interface TerraformOutputs {

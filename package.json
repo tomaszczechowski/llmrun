@@ -1,7 +1,7 @@
 {
     "name": "llmrun",
-    "version": "1.1.0",
-    "description": "Run open-source LLMs on AWS EC2 from a local CLI \u2014 pick a model, spin up a right-sized GPU instance, and get a local OpenAI-compatible endpoint over AWS SSM.",
+    "version": "1.2.0",
+    "description": "Run open-source LLMs on AWS EC2 from a local CLI — pick a model, spin up a right-sized GPU instance, and get a local OpenAI-compatible endpoint over AWS SSM.",
     "keywords": [
         "llm",
         "aws",

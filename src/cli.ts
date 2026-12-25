@@ -181,8 +181,10 @@ inGroup(
     program
         .command("start [name]")
         .description("Restart a stopped deployment and re-forward its endpoint")
-        .action(async (name, _opts, cmd) => {
-            await startCommand(globals(cmd), name);
+        .option("--wait <duration>", 'how long to keep retrying while AWS has no capacity, e.g. "2h"', "30m")
+        .option("--no-wait", "fail immediately instead of waiting for capacity")
+        .action(async (name, opts, cmd) => {
+            await startCommand(globals(cmd), name, { wait: opts.wait });
         }),
     "Basic"
 );

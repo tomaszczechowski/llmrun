@@ -96,9 +96,14 @@ curl http://localhost:8000/v1/chat/completions \
 llmrun ls               # see all deployments, their local URL and connection state
 llmrun logs             # tail the vLLM server logs
 llmrun stop             # stop the instance (keeps EBS + model cache, ~$0.10/day)
-llmrun start            # restart and re-forward
+llmrun start            # restart and re-forward (waits up to 30 min if AWS has no capacity)
 llmrun down             # destroy everything (terraform destroy)
 ```
+
+A stopped instance can only restart in its original Availability Zone, and GPU capacity there
+sometimes runs out. `llmrun start` then retries every 30 seconds instead of failing: use
+`--wait 2h` to wait longer or `--no-wait` to fail immediately. See
+[No EC2 capacity](/docs/guide/troubleshooting#no-ec2-capacity-in-the-selected-region--az).
 
 ## Dashboard, cost, and history
 

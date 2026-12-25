@@ -8,7 +8,12 @@ import {
     type InstanceStateName,
 } from "@aws-sdk/client-ec2";
 import { ServiceQuotasClient, GetServiceQuotaCommand } from "@aws-sdk/client-service-quotas";
-import { SSMClient, DescribeInstanceInformationCommand, SendCommandCommand, GetCommandInvocationCommand } from "@aws-sdk/client-ssm";
+import {
+    SSMClient,
+    DescribeInstanceInformationCommand,
+    SendCommandCommand,
+    GetCommandInvocationCommand,
+} from "@aws-sdk/client-ssm";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
 import type { AwsSelection } from "./config.js";
 import { LlmrunError } from "./errors.js";
@@ -52,7 +57,12 @@ export async function isSsmOnline(sel: AwsSelection, instanceId: string): Promis
  * (instance offline, SSM error, timeout). Output is capped by AWS at 4 KB —
  * callers needing more must transfer in chunks.
  */
-export async function runSsmCommand(sel: AwsSelection, instanceId: string, commands: string[], timeoutSec = 60): Promise<string | undefined> {
+export async function runSsmCommand(
+    sel: AwsSelection,
+    instanceId: string,
+    commands: string[],
+    timeoutSec = 60
+): Promise<string | undefined> {
     let commandId: string | undefined;
     try {
         const sent = await ssmClient(sel).send(
@@ -73,12 +83,20 @@ export async function runSsmCommand(sel: AwsSelection, instanceId: string, comma
     const deadline = Date.now() + (timeoutSec + 15) * 1000;
     while (Date.now() < deadline) {
         try {
-            const inv = await client.send(new GetCommandInvocationCommand({ CommandId: commandId, InstanceId: instanceId }));
+            const inv = await client.send(
+                new GetCommandInvocationCommand({ CommandId: commandId, InstanceId: instanceId })
+            );
             // The typed Status union omits terminal states in this SDK build — widen it.
             const status = (inv.Status ?? "Pending") as string;
 
             if (status === "Success") return inv.StandardOutputContent?.trim() ? inv.StandardOutputContent : "";
-            if (status === "Failed" || status === "TimedOut" || status === "Cancelled" || status === "Error" || status === "Invalid") {
+            if (
+                status === "Failed" ||
+                status === "TimedOut" ||
+                status === "Cancelled" ||
+                status === "Error" ||
+                status === "Invalid"
+            ) {
                 return undefined;
             }
         } catch {
@@ -122,6 +140,8 @@ export interface InstanceInfo {
     publicIp?: string;
     /** Start time of the current running window (ground truth for cost tracking). */
     startTime?: string;
+    /** Why the instance last changed state, e.g. "Server.InsufficientInstanceCapacity". */
+    stateReason?: string;
 }
 
 export async function describeInstance(sel: AwsSelection, instanceId: string): Promise<InstanceInfo | undefined> {
@@ -138,11 +158,83 @@ export async function describeInstance(sel: AwsSelection, instanceId: string): P
         privateIp: inst.PrivateIpAddress,
         publicIp: inst.PublicIpAddress,
         startTime: inst.LaunchTime ? inst.LaunchTime.toISOString() : undefined,
+        stateReason: inst.StateReason?.Code,
     };
+}
+
+/**
+ * AWS has no capacity for this instance type right now. Transient and worth
+ * retrying — but AZ-pinned for a stopped instance, whose EBS volume keeps it
+ * in the AZ it was created in. Matches both the SDK error shape (`name`/`Code`)
+ * and a message carrying the code (e.g. captured Terraform output).
+ */
+export function isInsufficientCapacity(err: unknown): boolean {
+    const e = err as { name?: string; Code?: string; message?: string };
+
+    return (
+        e?.name === "InsufficientInstanceCapacity" ||
+        e?.Code === "InsufficientInstanceCapacity" ||
+        (e?.message ?? "").includes("InsufficientInstanceCapacity")
+    );
 }
 
 export async function startInstance(sel: AwsSelection, instanceId: string): Promise<void> {
     await ec2Client(sel).send(new StartInstancesCommand({ InstanceIds: [instanceId] }));
+}
+
+/** EC2 accepted the start but put the instance back to `stopped` for lack of capacity. */
+export class InsufficientCapacityError extends Error {
+    constructor(instanceId: string) {
+        super(`Instance ${instanceId} fell back to stopped: InsufficientInstanceCapacity.`);
+        this.name = "InsufficientInstanceCapacity";
+    }
+}
+
+/** Ignore a `stopped` + capacity reason this soon after the start call unless `pending` was seen. */
+const START_STALE_GRACE_MS = 20_000;
+
+/**
+ * Start a stopped instance and wait until it is `running`.
+ *
+ * Capacity shortage surfaces two ways: `StartInstances` throws
+ * `InsufficientInstanceCapacity`, or it succeeds and the instance goes
+ * `pending` → `stopped` with state reason `Server.InsufficientInstanceCapacity`.
+ * Both end as an error `isInsufficientCapacity()` recognizes.
+ *
+ * DescribeInstances is eventually consistent, so right after the call it may
+ * still show the previous `stopped` state — including the capacity reason left
+ * by an earlier failed attempt. A `stopped` is only taken as the outcome after
+ * `pending` was observed or the grace period has passed.
+ */
+export async function startInstanceAndWait(
+    sel: AwsSelection,
+    instanceId: string,
+    timeoutMs = 300_000,
+    intervalMs = 5_000
+): Promise<void> {
+    await startInstance(sel, instanceId);
+
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
+    let sawPending = false;
+
+    while (Date.now() < deadline) {
+        const info = await describeInstance(sel, instanceId);
+
+        if (info?.state === "running") return;
+        if (info?.state === "pending") sawPending = true;
+        if (info?.state === "stopped" && (sawPending || Date.now() - startedAt >= START_STALE_GRACE_MS)) {
+            if ((info.stateReason ?? "").includes("InsufficientInstanceCapacity")) {
+                throw new InsufficientCapacityError(instanceId);
+            }
+            throw new LlmrunError(
+                `Instance ${instanceId} stopped right after starting${info.stateReason ? ` (${info.stateReason})` : ""}.`,
+                "Check the instance's state reason in the EC2 console."
+            );
+        }
+        await new Promise((r) => setTimeout(r, intervalMs));
+    }
+    throw new LlmrunError(`Timed out waiting for instance ${instanceId} to reach: running.`);
 }
 
 export async function stopInstance(sel: AwsSelection, instanceId: string): Promise<void> {

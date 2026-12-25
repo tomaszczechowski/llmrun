@@ -214,6 +214,19 @@ llmrun checks which AZs offer the instance type before provisioning, then retrie
 - Try a different region: set `aws_region` in `llmrun.yaml` or pass `--region <region>`.
 - Switch to a more available instance type. `g5` capacity is often constrained — `g4dn.12xlarge` (4× T4, 64 GB) is a widely available alternative that fits 32B AWQ models with full context length.
 
+**When restarting a stopped deployment (`llmrun start`)**
+
+A stopped instance stays in the Availability Zone where its EBS volume lives, so `llmrun start` cannot fail over to another AZ. Instead it waits for capacity: it retries every 30 seconds for up to 30 minutes by default.
+
+```bash
+llmrun start <name> --wait 2h    # wait longer
+llmrun start <name> --no-wait    # fail immediately (old behavior; useful in scripts)
+```
+
+If capacity doesn't come back, recreate the deployment with a different instance type or region: `llmrun down <name> && llmrun up --region <region>`. The usage ledger is local and survives `down`; the model downloads again on the new instance.
+
+The studio **Start** button does not wait; on a capacity shortage it shows an error pointing to `llmrun start <name> --wait`.
+
 ---
 
 ## No default VPC in the region
